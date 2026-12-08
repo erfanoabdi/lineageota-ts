@@ -34,7 +34,7 @@ export function properties(contents = '') {
 
 export function checksum(contents: string, filename: string, length: number, singleFile = false) {
   for (const line of contents.trim().split(/\r?\n/)) {
-    const [hash, name] = line.trim().split(/\s+/, 2)
+    const [, hash, name] = /^(\S+)(?:\s+(.+))?$/.exec(line.trim()) ?? []
     if (hash?.length !== length || !/^[a-f0-9]+$/i.test(hash)) continue
     if (name?.replace(/^\*/, '') === filename || (!name && singleFile)) return hash.toLowerCase()
   }

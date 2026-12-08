@@ -4,7 +4,7 @@ import type { BigIntStats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { checksum } from '../build.ts'
-import { metadataLimit } from '../sources/archive.ts'
+import { completeZip, metadataLimit } from '../sources/archive.ts'
 import type { ChecksumStore, Hashes } from './store.ts'
 
 export function isMissing(error: unknown) {
@@ -48,6 +48,7 @@ export async function generateHashes(path: string, store: ChecksumStore, signal?
   const revision = fingerprint(info)
   const available = await availableHashes(path, store, revision)
   if (available.md5 && available.sha256) return false
+  if (!await completeZip(path)) return
 
   const md5 = createHash('md5')
   const sha256 = createHash('sha256')

@@ -32,8 +32,8 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_BASE_PATH: 'https://ota.example/rom' })
   const store = checksumStore(config)
   const report = (path: string, error?: unknown) => assert.ifError(error)
-  assert.deepEqual(await prehash(root, store, report), { generated: 3, reused: 0, failed: 0 })
-  assert.deepEqual(await prehash(root, store, report), { generated: 0, reused: 3, failed: 0 })
+  assert.deepEqual(await prehash(root, store, report), { generated: 3, reused: 0, pending: 0, failed: 0 })
+  assert.deepEqual(await prehash(root, store, report), { generated: 0, reused: 3, pending: 0, failed: 0 })
   const app = createApp({ ...config, hashInterval: 0, localTtl: 60_000 })
   t.after(() => app.close())
 
@@ -144,7 +144,7 @@ test('skips unprepared archives and invalidates old hashes after a ZIP is replac
   assert.equal((await feed())[0].files[0].sha256, publishedSha)
 
   const replacement = Buffer.from(payload)
-  replacement[0] ^= 1
+  replacement[10] ^= 1
   await writeFile(archive, replacement)
   assert.deepEqual(await feed(), [])
   assert.equal((await prehash(root, store, report)).generated, 1)

@@ -23,17 +23,20 @@ export async function prehash(
   report: (path: string, error?: unknown) => void,
   signal?: AbortSignal,
 ) {
-  const result = { generated: 0, reused: 0, failed: 0 }
+  const result = { generated: 0, reused: 0, pending: 0, failed: 0 }
   for (const scope of ['full', 'delta']) {
     for await (const path of zipFiles(join(root, scope), scope === 'full')) {
       signal?.throwIfAborted()
       try {
-        if (await generateHashes(path, store, signal)) {
+        const generated = await generateHashes(path, store, signal)
+        if (generated) {
           result.generated++
           report(path)
-        } else result.reused++
+        } else if (generated === false) result.reused++
+        else result.pending++
       } catch (error) {
         signal?.throwIfAborted()
+        if (isMissing(error)) continue
         result.failed++
         report(path, error)
       }
@@ -54,10 +57,10 @@ export function schedulePrehash(
     active = prehash(root, store, report, abort.signal).catch(error => {
       if (!abort.signal.aborted) report(root, error)
     }).finally(() => {
-      if (!abort.signal.aborted) timer = setTimeout(run, interval).unref()
+      if (!abort.signal.aborted) timer = setTimeout(run, interval)
     })
   }
-  let timer = setTimeout(run, 0).unref()
+  let timer = setTimeout(run, 0)
   return async () => {
     clearTimeout(timer)
     abort.abort()

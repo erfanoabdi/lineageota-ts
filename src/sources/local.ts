@@ -5,7 +5,7 @@ import type { Build } from '../build.ts'
 import { availableHashes, fingerprint, isMissing, optionalText } from '../checksums/archive.ts'
 import { zipFiles } from '../checksums/prehash.ts'
 import type { ChecksumStore } from '../checksums/store.ts'
-import { archiveProperties } from './archive.ts'
+import { archiveProperties, completeZip } from './archive.ts'
 
 export async function resolveBuildFile(root: string, segments: string[]) {
   if (segments.some(segment => !segment || segment.startsWith('.') || /[\\/\0]/.test(segment))) return
@@ -32,7 +32,7 @@ export async function localBuilds(root: string, store: ChecksumStore, warn: (err
       const { md5 = '', sha256 = '' } = await availableHashes(path, store, fingerprint(file))
       if (!md5 && !sha256) continue
       const filename = basename(path)
-      const embedded = await archiveProperties(path).catch(() => new Map<string, string>())
+      const embedded = await archiveProperties(path)
       const prop = embedded.get('system/build.prop') || await optionalText(path + '.prop')
       const metadata = embedded.get('META-INF/com/android/metadata') || await optionalText(path + '.metadata')
       const changes = await localChangelog(root, path)
@@ -42,7 +42,7 @@ export async function localBuilds(root: string, store: ChecksumStore, warn: (err
       }, prop, metadata, Number(file.mtimeMs / 1000n))
       if (build && fingerprint(await lstat(path, { bigint: true })) === fingerprint(file)) builds.push(build)
     } catch (error) {
-      warn(error)
+      if (!isMissing(error)) warn(error)
     }
   }
   return builds
@@ -62,7 +62,7 @@ export async function localDelta(root: string, source: Build, target: string, st
   if (!path) return
   const info = await lstat(path, { bigint: true })
   const { md5 } = await availableHashes(path, store, fingerprint(info))
-  if (!md5) return
+  if (!md5 || !await completeZip(path)) return
   return {
     date_created_unix: Number(info.mtimeMs / 1000n),
     filename,
@@ -70,5 +70,17 @@ export async function localDelta(root: string, source: Build, target: string, st
     api_level: source.sdk,
     md5sum: md5,
     incremental: target,
+  }
+}
+
+export async function readyDownload(path: string, store: ChecksumStore) {
+  try {
+    const revision = fingerprint(await lstat(path, { bigint: true }))
+    const { md5, sha256 } = await availableHashes(path, store, revision)
+    return Boolean(md5 || sha256) && await completeZip(path) &&
+      revision === fingerprint(await lstat(path, { bigint: true }))
+  } catch (error) {
+    if (isMissing(error)) return false
+    throw error
   }
 }

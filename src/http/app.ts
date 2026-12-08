@@ -9,7 +9,7 @@ import { schedulePrehash } from '../checksums/prehash.ts'
 import { checksumStore } from '../checksums/store.ts'
 import type { Config } from '../config.ts'
 import { githubBuilds } from '../sources/github.ts'
-import { localBuilds, localDelta, resolveBuildFile } from '../sources/local.ts'
+import { localBuilds, localDelta, readyDownload, resolveBuildFile } from '../sources/local.ts'
 import { buildPage } from './page.ts'
 
 interface LegacyParams {
@@ -110,7 +110,7 @@ export function createApp(config: Config, logger = false) {
     const valid = kind === 'full' ? ['.zip', '.html', '.txt'].includes(extension) :
       kind === 'delta' && segments.length === 2 && extension === '.zip'
     const file = config.localEnabled && valid && await resolveBuildFile(config.buildsDir, segments)
-    if (!file) return reply.callNotFound()
+    if (!file || (extension === '.zip' && !await readyDownload(file, store))) return reply.callNotFound()
     reply.header('X-Content-Type-Options', 'nosniff')
     if (extension === '.html') reply.header('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'")
     return reply.sendFile(basename(file), dirname(file))

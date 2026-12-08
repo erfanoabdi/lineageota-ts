@@ -2,6 +2,16 @@ import { open } from 'yauzl'
 
 export const metadataLimit = 256 * 1024
 
+export function completeZip(path: string): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    open(path, { lazyEntries: true }, (error, zip) => {
+      if (error && (error as NodeJS.ErrnoException).code) return reject(error)
+      zip?.close()
+      resolve(Boolean(zip))
+    })
+  })
+}
+
 export function archiveProperties(path: string): Promise<Map<string, string>> {
   return new Promise((resolve, reject) => {
     open(path, { lazyEntries: true }, (error, zip) => {

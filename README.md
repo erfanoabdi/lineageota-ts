@@ -19,7 +19,20 @@ Open `http://localhost:3000/` for the build index. Use `npm run dev` for watch m
 
 Place full ZIPs under `builds/full`. You can organize them into nested directories. Use a name like `lineage-23.2-20260619-NIGHTLY-device-signed.zip` so the server can infer the device and version. The server reads Android properties and OTA metadata from the ZIP and falls back to `<filename>.zip.prop` and `<filename>.zip.metadata` sidecars. Put `<filename>.txt` or `<filename>.html` next to the ZIP for a changelog, where `<filename>` excludes the `.zip` suffix.
 
-The server reads optional `.zip.md5sum` and `.zip.sha256sum` sidecars or streams the ZIP to compute the hashes. For large ROMs, generating sidecars during the ROM build avoids rereading the archive when the catalog refreshes. Publish completed files with a rename into place on the same filesystem.
+Publish completed ZIPs with an atomic rename on the same filesystem. Prepare the checksums before sending updater traffic to a new archive.
+
+## Prepare checksums
+
+```sh
+npm run build
+npm run prehash
+```
+
+The pre-hash command scans both build directories, computes MD5 and SHA-256 together in a single streaming pass, and skips packages whose checksums are already prepared. The server also prepares new packages in the background at startup and checks again 30 seconds after each pass by default. Set `LINEAGEOTA_HASH_INTERVAL=0` to manage preparation exclusively through the command or externally supplied checksum files.
+
+With `MONGODB_URI` set, the worker and command store checksums in MongoDB, and later runs reuse them. Use the same MongoDB database, namespace, and underlying build files for both. Configure a separate namespace for each independent archive directory sharing a database. Without MongoDB, the command and worker store an atomic `.zip.ota-hashes.json` file next to each ZIP. For a read-only Docker mount, run pre-hash against the writable host directory or use MongoDB. If pre-hashing on the host for a container, both must see the same filesystem device, inode, and timestamps for the generated records to match.
+
+You can also supply `.zip.md5sum` and `.zip.sha256sum` files from your build pipeline. Keep those files paired with the ZIP they describe. A ZIP appears in a local updater feed once its required checksum is present. Legacy feeds require MD5 and v2 requires SHA-256. Updater requests read the checksum records and small metadata entries directly. They never stream the ZIP to generate a hash.
 
 Name local deltas `<source_incremental>-<target_incremental>.zip` and put them in `builds/delta`. The source and target full builds must both be available for the same device.
 
@@ -51,6 +64,10 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `LINEAGEOTA_CONFIG` | `./lineageota.json` |
 | `LINEAGEOTA_GITHUB_CONFIG` | `./github.json` |
 | `GITHUB_TOKEN` | Unauthenticated GitHub API access |
+| `MONGODB_URI` | Unset. Store generated checksums beside ZIPs |
+| `MONGODB_DATABASE` | `lineageota` |
+| `LINEAGEOTA_HASH_NAMESPACE` | The resolved builds directory path |
+| `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between background passes. Use `0` to disable |
 
 Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.
 
@@ -66,11 +83,12 @@ docker run -d --name lineageota --restart unless-stopped \
   ghcr.io/<owner>/<repository>:latest
 ```
 
-Replace the registry placeholders with your repository path. To use configuration files in Docker, mount them read-only at `/app/lineageota.json` and `/app/github.json`. Ensure the container's non-root user can read the mounted files. To build from a checkout, run `docker build -t lineageota-ts .` and use `lineageota-ts` as the image name.
+Replace the registry placeholders with your repository path. To use configuration files in Docker, mount them read-only at `/app/lineageota.json` and `/app/github.json`. Ensure the container's non-root user can read the mounted files. To enable MongoDB in Docker, pass `MONGODB_URI` using an environment file and attach the container to the MongoDB network. To prepare checksums as a separate job, use the same Docker environment and mounts and override the image command with `node dist/prehash.js`. To build from a checkout, run `docker build -t lineageota-ts .` and use `lineageota-ts` as the image name.
 
 ## Code layout
 
 - [Build model](src/build.ts) defines normalized OTA metadata and the versioned response formats.
+- [Checksums](src/checksums) handles archive preparation, filesystem fingerprints, and persistent storage.
 - [Build sources](src/sources) read packages and companion metadata from disk and GitHub.
 - [Catalog](src/catalog.ts) handles refresh coalescing, caching, filtering, and ordering.
 - [HTTP service](src/http) serves the OTA routes, downloads, and build index.

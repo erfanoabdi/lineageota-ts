@@ -3,7 +3,10 @@ import Fastify from 'fastify'
 import type { FastifyRequest } from 'fastify'
 import { basename, dirname, extname } from 'node:path'
 import { legacyBuild, modernBuild, publicUrl } from '../build.ts'
+import type { Build } from '../build.ts'
 import { cacheSource, catalog } from '../catalog.ts'
+import { schedulePrehash } from '../checksums/prehash.ts'
+import { checksumStore } from '../checksums/store.ts'
 import type { Config } from '../config.ts'
 import { githubBuilds } from '../sources/github.ts'
 import { localBuilds, localDelta, resolveBuildFile } from '../sources/local.ts'
@@ -40,8 +43,25 @@ export function createApp(config: Config, logger = false) {
   const warn = (err: unknown) => app.log.warn({ err }, 'Could not load OTA builds')
   const sources = config.repositories.map(repository =>
     cacheSource(() => githubBuilds(repository, config), config.githubTtl))
-  if (config.localEnabled) sources.unshift(cacheSource(() => localBuilds(config.buildsDir, warn), config.localTtl))
+  const store = checksumStore(config)
+  if (config.localEnabled) {
+    sources.unshift(cacheSource(() => localBuilds(config.buildsDir, store, warn), config.localTtl))
+  }
+  let stopPrehash: (() => Promise<void>) | undefined
+  if (config.localEnabled && config.hashInterval) {
+    app.addHook('onReady', async () => {
+      stopPrehash = schedulePrehash(config.buildsDir, store, config.hashInterval, (path, err) => {
+        if (err) app.log.warn({ err, path }, 'Could not prepare OTA archive')
+      })
+    })
+  }
+  app.addHook('onClose', async () => {
+    await stopPrehash?.()
+    await store.close()
+  })
   const builds = catalog(sources, warn)
+  const readyForLegacy = (build: Build) => build.source !== 'local' || Boolean(build.md5)
+  const readyForModern = (build: Build) => build.source !== 'local' || Boolean(build.sha256)
   app.register(staticFiles, { root: config.buildsDir, serve: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/', async (request, reply) => {
@@ -54,14 +74,14 @@ export function createApp(config: Config, logger = false) {
     url: '/api',
     handler: async request => {
       const { device, channels } = legacyParams(request.body)
-      return { id: null, result: (await builds(device, channels)).map(build => legacyBuild(build, base(request))), error: null }
+      return { id: null, result: (await builds(device, channels)).filter(readyForLegacy).map(build => legacyBuild(build, base(request))), error: null }
     },
   })
   for (const route of ['/api/v1/:device', '/api/v1/:device/:channel/:incremental?']) {
     app.get<{ Params: { device: string; channel?: string } }>(route, async request => {
       const { device, channel } = request.params
       return { id: null, response: (await builds(device, channel ? [channel] : undefined))
-        .map(build => legacyBuild(build, base(request))), error: null }
+        .filter(readyForLegacy).map(build => legacyBuild(build, base(request))), error: null }
     })
   }
   app.post<{ Body: { source_incremental?: string; target_incremental?: string } }>('/api/v1/build/get_delta', async request => {
@@ -74,14 +94,14 @@ export function createApp(config: Config, logger = false) {
     const local = (await builds()).filter(build => build.source === 'local')
     for (const build of local.filter(build => build.incremental === source)) {
       if (!local.some(entry => entry.device === build.device && entry.incremental === target)) continue
-      const delta = await localDelta(config.buildsDir, build, target)
+      const delta = await localDelta(config.buildsDir, build, target, store)
       if (delta) return { ...delta, download_url: publicUrl(delta.download_url, base(request)) }
     }
     return unavailable
   })
-  app.get('/api/v2', async request => (await builds()).map(build => modernBuild(build, base(request))))
+  app.get('/api/v2', async request => (await builds()).filter(readyForModern).map(build => modernBuild(build, base(request))))
   app.get<{ Params: { device: string } }>('/api/v2/devices/:device/builds', async request =>
-    (await builds(request.params.device)).map(build => modernBuild(build, base(request))))
+    (await builds(request.params.device)).filter(readyForModern).map(build => modernBuild(build, base(request))))
 
   app.get<{ Params: { '*': string } }>('/builds/*', async (request, reply) => {
     const segments = request.params['*'].split('/')

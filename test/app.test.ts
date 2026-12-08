@@ -8,6 +8,8 @@ import { loadConfig } from '../src/config.ts'
 import { createApp } from '../src/http/app.ts'
 import { githubBuilds } from '../src/sources/github.ts'
 import { cacheSource } from '../src/catalog.ts'
+import { checksumStore } from '../src/checksums/store.ts'
+import { prehash } from '../src/checksums/prehash.ts'
 
 test('serves legacy and modern feeds, byte ranges, and local deltas', async t => {
   const root = await mkdtemp(join(tmpdir(), 'lineageota-'))
@@ -28,7 +30,11 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   await symlink(join(full, filename), join(full, 'alias.zip'))
 
   const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_BASE_PATH: 'https://ota.example/rom' })
-  const app = createApp({ ...config, localTtl: 60_000 })
+  const store = checksumStore(config)
+  const report = (path: string, error?: unknown) => assert.ifError(error)
+  assert.deepEqual(await prehash(root, store, report), { generated: 3, reused: 0, failed: 0 })
+  assert.deepEqual(await prehash(root, store, report), { generated: 0, reused: 3, failed: 0 })
+  const app = createApp({ ...config, hashInterval: 0, localTtl: 60_000 })
   t.after(() => app.close())
 
   const next = await app.inject('/rom/api/v1/test_device/NIGHTLY/first')
@@ -110,4 +116,83 @@ test('coalesces simultaneous catalog refreshes and retries a failed load', async
   await Promise.all([cached(), cached()])
   await cached()
   assert.equal(calls, 2)
+})
+
+test('skips unprepared archives and invalidates old hashes after a ZIP is replaced', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lineageota-checksums-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const full = join(root, 'full')
+  await mkdir(full)
+  const filename = 'lineage-24.0-20261204-nightly-lynx-signed.zip'
+  const archive = join(full, filename)
+  const payload = await readFile(new URL('./fixtures/ota.zip', import.meta.url))
+  await writeFile(archive, payload)
+  const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_HASH_INTERVAL: '0' })
+  const app = createApp(config)
+  t.after(() => app.close())
+  const feed = async () => (await app.inject('/api/v2/devices/lynx/builds')).json()
+  assert.deepEqual(await feed(), [])
+
+  const publishedSha = createHash('sha256').update(payload).digest('hex')
+  await writeFile(archive + '.sha256sum', publishedSha + '\n')
+  assert.equal((await feed())[0].files[0].sha256, publishedSha)
+  assert.deepEqual((await app.inject('/api/v1/lynx')).json().response, [])
+  const store = checksumStore(config)
+  const report = (path: string, error?: unknown) => assert.ifError(error)
+  assert.equal((await prehash(root, store, report)).generated, 1)
+  await rm(archive + '.sha256sum')
+  assert.equal((await feed())[0].files[0].sha256, publishedSha)
+
+  const replacement = Buffer.from(payload)
+  replacement[0] ^= 1
+  await writeFile(archive, replacement)
+  assert.deepEqual(await feed(), [])
+  assert.equal((await prehash(root, store, report)).generated, 1)
+  assert.equal((await feed())[0].files[0].sha256, createHash('sha256').update(replacement).digest('hex'))
+})
+
+test('reuses prepared checksums across MongoDB connections', {
+  skip: !process.env.LINEAGEOTA_TEST_MONGODB_URI,
+}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lineageota-mongo-'))
+  const full = join(root, 'full')
+  await mkdir(full)
+  const filename = 'lineage-24.0-20261204-nightly-lynx-signed.zip'
+  const archive = join(full, filename)
+  await copyFile(new URL('./fixtures/ota.zip', import.meta.url), archive)
+  const config = await loadConfig({
+    LINEAGEOTA_BUILDS_DIR: root,
+    LINEAGEOTA_HASH_INTERVAL: '0',
+    MONGODB_URI: process.env.LINEAGEOTA_TEST_MONGODB_URI,
+  })
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true })
+    const { MongoClient } = await import('mongodb')
+    const client = new MongoClient(config.mongoUri!)
+    try {
+      await client.db(config.mongoDatabase).collection<{ _id: string }>('archive_checksums')
+        .deleteOne({ _id: JSON.stringify([config.mongoNamespace, 'full/' + filename]) })
+    } finally {
+      await client.close()
+    }
+  })
+
+  const store = checksumStore(config)
+  const report = (path: string, error?: unknown) => assert.ifError(error)
+  try {
+    assert.equal((await prehash(root, store, report)).generated, 1)
+  } finally {
+    await store.close()
+  }
+
+  const app = createApp(config)
+  try {
+    const feed = await app.inject('/api/v2/devices/lynx/builds')
+    assert.equal(feed.statusCode, 200)
+    const expected = createHash('sha256').update(await readFile(archive)).digest('hex')
+    assert.equal(feed.json()[0].files[0].sha256, expected)
+    await assert.rejects(readFile(archive + '.ota-hashes.json'), { code: 'ENOENT' })
+  } finally {
+    await app.close()
+  }
 })

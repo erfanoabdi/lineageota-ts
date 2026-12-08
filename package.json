@@ -13,11 +13,13 @@
     "check": "tsc --noEmit",
     "dev": "node --watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "node --test --test-isolation=none test/*.test.ts"
+    "test": "node --test --test-isolation=none test/*.test.ts",
+    "prehash": "node dist/prehash.js"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
     "fastify": "^5.0.0",
+    "mongodb": "^7.10.0",
     "yauzl": "^3.2.0"
   },
   "devDependencies": {

@@ -44,11 +44,20 @@ export async function loadConfig(env = process.env) {
     }
     return name
   })
+  const buildsDir = resolve(env.LINEAGEOTA_BUILDS_DIR ?? 'builds')
+  const hashInterval = Number(env.LINEAGEOTA_HASH_INTERVAL ?? 30)
+  if (!Number.isSafeInteger(hashInterval) || hashInterval < 0 || hashInterval > 86400) {
+    throw new Error('LINEAGEOTA_HASH_INTERVAL must be a whole number from 0 to 86400 seconds')
+  }
   return {
     port,
     host: env.HOST ?? '0.0.0.0',
     baseUrl,
-    buildsDir: resolve(env.LINEAGEOTA_BUILDS_DIR ?? 'builds'),
+    buildsDir,
+    mongoUri: env.MONGODB_URI,
+    mongoDatabase: env.MONGODB_DATABASE ?? 'lineageota',
+    mongoNamespace: env.LINEAGEOTA_HASH_NAMESPACE ?? buildsDir,
+    hashInterval: hashInterval * 1000,
     localEnabled: settings.DisableLocalBuilds !== true,
     localTtl: settings.EnableLocalCache === true ? seconds('LocalCacheTimeout') : 0,
     githubTtl: settings.EnableGithubCache === false ? 0 : seconds('GithubCacheTimeout'),

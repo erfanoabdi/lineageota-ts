@@ -1,0 +1,15 @@
+{
+  "DisableLocalBuilds": false,
+  "DisableGithubBuilds": false,
+  "EnableLocalCache": false,
+  "EnableGithubCache": true,
+  "LocalCacheTimeout": 86400,
+  "GithubCacheTimeout": 86400,
+  "MaxGithubReleasesPerRepo": 0,
+  "OldestGithubRelease": "",
+  "BrandName": "LineageOTA",
+  "DeviceNames": {},
+  "DeviceVendors": {},
+  "LocalHomeURL": "",
+  "GithubHomeURL": ""
+}

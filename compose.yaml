@@ -1,0 +1,63 @@
+x-ota: &ota
+  image: ${LINEAGEOTA_IMAGE:-ghcr.io/erfanoabdi/lineageota-ts:latest}
+  restart: unless-stopped
+  logging: &log-policy
+    driver: local
+  volumes:
+    - type: bind
+      source: ${OTA_BUILDS_DIR:-./builds}
+      target: /app/builds
+      read_only: true
+
+x-ota-env: &ota-env
+  MONGODB_URI: mongodb://mongo:27017
+  MONGODB_DATABASE: lineageota
+
+services:
+  ota:
+    <<: *ota
+    environment:
+      <<: *ota-env
+      LINEAGEOTA_BASE_PATH: ${LINEAGEOTA_BASE_PATH:-}
+      LINEAGEOTA_HASH_INTERVAL: "0"
+    ports:
+      - "${OTA_BIND_ADDRESS:-127.0.0.1}:${OTA_PORT:-3000}:3000"
+    networks: [default, database]
+    healthcheck:
+      interval: 5s
+      timeout: 3s
+      start_period: 5s
+
+  prehash:
+    <<: *ota
+    command: [node, dist/prehash.js, --watch]
+    environment:
+      <<: *ota-env
+      LINEAGEOTA_HASH_INTERVAL: "${OTA_SCAN_SECONDS:-2}"
+    networks: [database]
+    healthcheck:
+      disable: true
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  mongo:
+    image: mongo:8
+    restart: unless-stopped
+    logging: *log-policy
+    networks: [database]
+    volumes:
+      - checksums:/data/db
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, 'db.adminCommand({ping:1})']
+      interval: 5s
+      timeout: 4s
+      retries: 10
+      start_period: 5s
+
+networks:
+  database:
+    internal: true
+
+volumes:
+  checksums:

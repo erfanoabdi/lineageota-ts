@@ -2,6 +2,27 @@
 
 A TypeScript server for distributing LineageOS and CyanogenMod over-the-air updates. Serve ROM ZIPs from disk, GitHub Releases, or both. The web index groups downloadable builds by device.
 
+## Run unattended with Docker Compose
+
+On your server, copy [compose.yaml](compose.yaml) into your deployment directory. If the container package is private, first authenticate Docker to `ghcr.io` with access to the package. For production, set `LINEAGEOTA_BASE_PATH=https://ota.example.org` in a `.env` file next to `compose.yaml` and point your HTTPS reverse proxy at `127.0.0.1:3000`. Then start the stack once.
+
+```sh
+mkdir -p builds/full builds/delta
+docker compose up -d
+```
+
+The stack starts the OTA server, a separate checksum worker, and MongoDB with a persistent volume. MongoDB has no host port. The OTA server listens on `127.0.0.1:3000` by default. If you use a different builds directory, set `OTA_BUILDS_DIR` to the host path. The containers need read access to the uploaded files.
+
+Upload a full ZIP from your workstation directly to the final filename:
+
+```sh
+scp lineage-24.0-20261204-nightly-device-signed.zip user@server:/path/to/deployment/builds/full/
+```
+
+An incomplete upload stays out of both the updater feed and the ZIP download route. The worker checks for complete archives every two seconds after each scan, prepares both checksums in one pass, and saves them to MongoDB. A new build appears as soon as its checksums are ready. Previously prepared builds remain available while the worker hashes the new one. Delete a ZIP from the builds directory and the next feed request omits it. No Compose restart or manual pre-hash command is needed for uploads or removals.
+
+Use a new filename for each release to keep the previous release available throughout the upload. If you must replace a file at the same URL, upload to a staging name such as `.zip.part` and rename it into place after the transfer completes. Keep the MongoDB volume across deployments so unchanged files can reuse their checksums.
+
 ## Run locally
 
 Use Node.js 24 and npm.
@@ -19,7 +40,7 @@ Open `http://localhost:3000/` for the build index. Use `npm run dev` for watch m
 
 Place full ZIPs under `builds/full`. You can organize them into nested directories. Use a name like `lineage-23.2-20260619-NIGHTLY-device-signed.zip` so the server can infer the device and version. The server reads Android properties and OTA metadata from the ZIP and falls back to `<filename>.zip.prop` and `<filename>.zip.metadata` sidecars. Put `<filename>.txt` or `<filename>.html` next to the ZIP for a changelog, where `<filename>` excludes the `.zip` suffix.
 
-Publish completed ZIPs with an atomic rename on the same filesystem. Prepare the checksums before sending updater traffic to a new archive.
+An optional staging name and atomic rename on the same filesystem let you control exactly when a completed ZIP enters the catalog.
 
 ## Prepare checksums
 
@@ -28,7 +49,7 @@ npm run build
 npm run prehash
 ```
 
-The pre-hash command scans both build directories, computes MD5 and SHA-256 together in a single streaming pass, and skips packages whose checksums are already prepared. The server also prepares new packages in the background at startup and checks again 30 seconds after each pass by default. Set `LINEAGEOTA_HASH_INTERVAL=0` to manage preparation exclusively through the command or externally supplied checksum files.
+The pre-hash command scans both build directories, computes MD5 and SHA-256 together in a single streaming pass, and skips packages whose checksums are already prepared. The server also prepares new packages in the background at startup and checks again 30 seconds after each pass by default in standalone mode. The Compose worker defaults to two seconds between passes. Set `LINEAGEOTA_HASH_INTERVAL=0` to manage preparation exclusively through the command or externally supplied checksum files.
 
 With `MONGODB_URI` set, the worker and command store checksums in MongoDB, and later runs reuse them. Use the same MongoDB database, namespace, and underlying build files for both. Configure a separate namespace for each independent archive directory sharing a database. Without MongoDB, the command and worker store an atomic `.zip.ota-hashes.json` file next to each ZIP. For a read-only Docker mount, run pre-hash against the writable host directory or use MongoDB. If pre-hashing on the host for a container, both must see the same filesystem device, inode, and timestamps for the generated records to match.
 
@@ -67,7 +88,7 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `MONGODB_URI` | Unset. Store generated checksums beside ZIPs |
 | `MONGODB_DATABASE` | `lineageota` |
 | `LINEAGEOTA_HASH_NAMESPACE` | The resolved builds directory path |
-| `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between background passes. Use `0` to disable |
+| `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between standalone passes. Use `0` to disable |
 
 Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.
 

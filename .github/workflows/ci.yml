@@ -43,6 +43,11 @@ jobs:
           curl --fail --silent --show-error --max-time 2 --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/healthz
           test "$(curl --fail --silent --show-error http://127.0.0.1:3000/api/v2)" = '[]'
 
+      - name: Verify unattended Compose uploads and removals
+        env:
+          LINEAGEOTA_IMAGE: lineageota:ci
+        run: bash test/compose.sh
+
   publish:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: verify

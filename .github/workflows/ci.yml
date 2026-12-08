@@ -28,7 +28,7 @@ jobs:
           docker build --tag lineageota:ci .
           docker run --detach --name lineageota-ci --publish 127.0.0.1:3000:3000 lineageota:ci
           trap 'docker logs lineageota-ci; docker rm --force lineageota-ci' EXIT
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/healthz
+          curl --fail --silent --show-error --max-time 2 --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/healthz
           test "$(curl --fail --silent --show-error http://127.0.0.1:3000/api/v2)" = '[]'
 
   publish:

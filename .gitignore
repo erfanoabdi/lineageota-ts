@@ -1,0 +1,8 @@
+node_modules/
+dist/
+builds/
+github.json
+lineageota.json
+*.cache.json
+.env
+.env.*

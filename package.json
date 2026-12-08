@@ -1,0 +1,26 @@
+{
+  "name": "lineageota-ts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OTA update server for LineageOS and CyanogenMod",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "dev": "node --watch src/server.ts",
+    "start": "node dist/server.js",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@fastify/static": "^9.0.0",
+    "fastify": "^5.0.0",
+    "yauzl": "^3.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/yauzl": "^2.10.3",
+    "typescript": "^5.9.3"
+  }
+}

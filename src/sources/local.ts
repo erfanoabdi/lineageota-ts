@@ -6,6 +6,8 @@ import { availableHashes, fingerprint, isMissing, optionalText } from '../checks
 import { zipFiles } from '../checksums/prehash.ts'
 import type { ChecksumStore } from '../checksums/store.ts'
 import { archiveProperties, completeZip } from './archive.ts'
+import { readCatalogCache, writeCatalogCache } from './catalog-cache.ts'
+import type { CachedBuild } from './catalog-cache.ts'
 
 export async function resolveBuildFile(root: string, segments: string[]) {
   if (segments.some(segment => !segment || segment.startsWith('.') || /[\\/\0]/.test(segment))) return
@@ -25,10 +27,29 @@ const urlPath = (root: string, file: string) =>
 
 const catalogBatchSize = 8
 
-async function localBuild(root: string, path: string, store: ChecksumStore) {
+async function inputRevision(path: string, zipRevision: string) {
+  const stem = path.slice(0, -3)
+  const files = [path + '.prop', path + '.metadata', path + '.md5sum', path + '.sha256sum',
+    path + '.ota-hashes.json', stem + 'txt', stem + 'html']
+  const companions = await Promise.all(files.map(async file => {
+    try {
+      return fingerprint(await lstat(file, { bigint: true }))
+    } catch (error) {
+      if (!isMissing(error)) throw error
+      return ''
+    }
+  }))
+  return JSON.stringify([zipRevision, ...companions])
+}
+
+async function localBuild(
+  root: string, path: string, store: ChecksumStore, save: boolean, cached?: CachedBuild,
+) {
   const file = await lstat(path, { bigint: true })
   if (!file.isFile()) return
   const revision = fingerprint(file)
+  const inputs = save ? await inputRevision(path, revision) : ''
+  if (cached?.revision === inputs && cached.build?.source === 'local') return cached
   const { md5 = '', sha256 = '' } = await availableHashes(path, store, revision)
   if (!md5 && !sha256) return
   const filename = basename(path)
@@ -42,26 +63,43 @@ async function localBuild(root: string, path: string, store: ChecksumStore) {
     source: 'local', filename, size: Number(file.size), url: urlPath(root, path), changes,
     md5, sha256,
   }, prop, metadata, Number(file.mtimeMs / 1000n))
-  if (build && fingerprint(await lstat(path, { bigint: true })) === revision) return build
+  if (build && fingerprint(await lstat(path, { bigint: true })) === revision) return { revision: inputs, build }
 }
 
-export async function localBuilds(root: string, store: ChecksumStore, warn: (error: unknown) => void) {
-  const builds: Build[] = []
-  const pending: Promise<Build | undefined>[] = []
-  const collect = async () => {
-    for (const build of await Promise.all(pending.splice(0))) {
-      if (build) builds.push(build)
+export function localBuildSource(
+  root: string, store: ChecksumStore, warn: (error: unknown) => void, cachePath?: string,
+) {
+  let saved: Map<string, CachedBuild> | undefined
+  return async () => {
+    if (cachePath) saved ??= await readCatalogCache(cachePath, warn)
+    const next = new Map<string, CachedBuild>()
+    const builds: Build[] = []
+    const pending: Promise<void | { path: string; entry: CachedBuild }>[] = []
+    const collect = async () => {
+      for (const result of await Promise.all(pending.splice(0))) {
+        if (!result) continue
+        const { path, entry } = result
+        builds.push(entry.build)
+        if (cachePath && entry.build.md5 && entry.build.sha256) next.set(path, entry)
+      }
     }
+    for await (const path of zipFiles(join(root, 'full'))) {
+      pending.push(localBuild(root, path, store, Boolean(cachePath), saved?.get(path))
+        .then(entry => { if (entry) return { path, entry } })
+        .catch(error => { if (!isMissing(error)) warn(error) }))
+      if (pending.length === catalogBatchSize) await collect()
+    }
+    await collect()
+    if (cachePath && (next.size !== saved?.size || [...next].some(([path, entry]) => saved?.get(path) !== entry))) {
+      try {
+        await writeCatalogCache(cachePath, next)
+        saved = next
+      } catch (error) {
+        warn(error)
+      }
+    }
+    return builds
   }
-  for await (const path of zipFiles(join(root, 'full'))) {
-    pending.push(localBuild(root, path, store).catch(error => {
-      if (!isMissing(error)) warn(error)
-      return undefined
-    }))
-    if (pending.length === catalogBatchSize) await collect()
-  }
-  await collect()
-  return builds
 }
 
 async function localChangelog(root: string, zip: string) {

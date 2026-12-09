@@ -11,7 +11,7 @@ mkdir -p builds/full builds/delta
 docker compose up -d
 ```
 
-The stack starts the OTA server, a separate checksum worker, and MongoDB with a persistent volume. MongoDB has no host port. The OTA server listens on `127.0.0.1:3000` by default. If you use a different builds directory, set `OTA_BUILDS_DIR` to the host path. The containers need read access to the uploaded files.
+The stack starts the OTA server, a separate checksum worker, and MongoDB. Compose persists checksums and the prepared local catalog in named volumes. At startup, the server verifies that each saved entry still matches the ZIP and its sidecars. MongoDB has no host port. The OTA server listens on `127.0.0.1:3000` by default. If you use a different builds directory, set `OTA_BUILDS_DIR` to the host path. The containers need read access to the uploaded files.
 
 Upload a full ZIP from your workstation directly to the final filename:
 
@@ -89,6 +89,7 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `MONGODB_DATABASE` | `lineageota` |
 | `LINEAGEOTA_HASH_NAMESPACE` | The resolved builds directory path |
 | `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between standalone passes. Use `0` to disable |
+| `LINEAGEOTA_CATALOG_CACHE_FILE` | Unset outside Compose. Set a writable file path to reuse the local catalog after restart |
 | `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
 Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.

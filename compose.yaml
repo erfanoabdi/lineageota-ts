@@ -4,7 +4,8 @@ x-ota: &ota
   logging: &log-policy
     driver: local
   volumes:
-    - type: bind
+    - &builds-mount
+      type: bind
       source: ${OTA_BUILDS_DIR:-./builds}
       target: /app/builds
       read_only: true
@@ -20,6 +21,10 @@ services:
       <<: *ota-env
       LINEAGEOTA_BASE_PATH: ${LINEAGEOTA_BASE_PATH:-}
       LINEAGEOTA_HASH_INTERVAL: "0"
+      LINEAGEOTA_CATALOG_CACHE_FILE: /app/state/local-catalog.json
+    volumes:
+      - *builds-mount
+      - catalog:/app/state
     ports:
       - "${OTA_BIND_ADDRESS:-127.0.0.1}:${OTA_PORT:-3000}:3000"
     networks: [default, database]
@@ -61,3 +66,4 @@ networks:
 
 volumes:
   checksums:
+  catalog:

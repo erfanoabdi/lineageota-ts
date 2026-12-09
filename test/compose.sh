@@ -59,6 +59,7 @@ test "$(feed lynx)" = '[]'
 wait_for_build panther "$second"
 
 # Keep the MongoDB data volume and restart the reader with the hashing worker stopped.
+"${compose[@]}" exec -T ota test -s /app/state/local-catalog.json
 "${compose[@]}" stop prehash
 "${compose[@]}" restart ota
 wait_for_build panther "$second"

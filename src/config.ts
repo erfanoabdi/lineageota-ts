@@ -63,6 +63,7 @@ export async function loadConfig(env = process.env) {
     mongoNamespace: env.LINEAGEOTA_HASH_NAMESPACE ?? buildsDir,
     hashInterval: hashInterval * 1000,
     catalogInterval: catalogInterval * 1000,
+    catalogCacheFile: env.LINEAGEOTA_CATALOG_CACHE_FILE || undefined,
     localEnabled: settings.DisableLocalBuilds !== true,
     localTtl: settings.EnableLocalCache === true ? seconds('LocalCacheTimeout') : 0,
     githubTtl: settings.EnableGithubCache === false ? 0 : seconds('GithubCacheTimeout'),

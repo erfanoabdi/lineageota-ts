@@ -9,7 +9,7 @@ import { schedulePrehash } from '../checksums/prehash.ts'
 import { checksumStore } from '../checksums/store.ts'
 import type { Config } from '../config.ts'
 import { githubBuilds } from '../sources/github.ts'
-import { localBuilds, localDelta, readyDownload, resolveBuildFile } from '../sources/local.ts'
+import { localBuildSource, localDelta, readyDownload, resolveBuildFile } from '../sources/local.ts'
 import { buildPage } from './page.ts'
 import { feedJson } from './feed.ts'
 
@@ -46,7 +46,7 @@ export function createApp(config: Config, logger = false) {
   const sources = config.repositories.map(repository =>
     cacheSource(() => githubBuilds(repository, config), config.githubTtl))
   const store = checksumStore(config)
-  const loadLocal = () => localBuilds(config.buildsDir, store, warn)
+  const loadLocal = localBuildSource(config.buildsDir, store, warn, config.catalogCacheFile)
   const local = config.localEnabled && !config.localTtl && config.catalogInterval
     ? backgroundSource(loadLocal, config.catalogInterval, warn)
     : undefined

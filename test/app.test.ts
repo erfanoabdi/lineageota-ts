@@ -10,6 +10,7 @@ import { githubBuilds } from '../src/sources/github.ts'
 import { cacheSource } from '../src/catalog.ts'
 import { checksumStore } from '../src/checksums/store.ts'
 import { prehash } from '../src/checksums/prehash.ts'
+import { localBuildSource } from '../src/sources/local.ts'
 
 test('serves legacy and modern feeds, byte ranges, and local deltas', async t => {
   const root = await mkdtemp(join(tmpdir(), 'lineageota-'))
@@ -173,6 +174,39 @@ test('skips unprepared archives and invalidates old hashes after a ZIP is replac
   assert.deepEqual(await feed(), [])
   assert.equal((await prehash(root, store, report)).generated, 1)
   assert.equal((await feed())[0].files[0].sha256, createHash('sha256').update(replacement).digest('hex'))
+})
+
+test('restores a saved catalog and revalidates changed or removed builds', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lineageota-catalog-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const full = join(root, 'full')
+  await mkdir(full)
+  const name = 'lineage-24.0-20261204-nightly-lynx-signed.zip'
+  const zip = join(full, name)
+  await copyFile(new URL('./fixtures/ota.zip', import.meta.url), zip)
+  const cachePath = join(root, 'catalog.json')
+  let reads = 0
+  const store = {
+    async get() {
+      reads++
+      return { md5: 'a'.repeat(32), sha256: 'b'.repeat(64) }
+    },
+    async put() {},
+    async close() {},
+  }
+  const warn = (error: unknown) => assert.ifError(error)
+  const initial = await localBuildSource(root, store, warn, cachePath)()
+  assert.equal(initial[0]?.filename, name)
+  assert.equal(reads, 1)
+  const restored = localBuildSource(root, store, warn, cachePath)
+  assert.deepEqual(await restored(), initial)
+  assert.equal(reads, 1)
+  await writeFile(zip + '.prop', 'ro.build.version.sdk=37\n')
+  assert.equal((await restored())[0]?.sdk, '37')
+  assert.equal(reads, 2)
+  await rm(zip)
+  assert.deepEqual(await localBuildSource(root, store, warn, cachePath)(), [])
+  assert.equal(reads, 2)
 })
 
 test('reuses prepared checksums across MongoDB connections', {

@@ -50,8 +50,12 @@ done
 tail -c +101 "$archive" >> "$OTA_BUILDS_DIR/full/$second"
 wait_for_build panther "$second"
 rm "$OTA_BUILDS_DIR/full/$first"
-test "$(feed lynx)" = '[]'
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/builds/full/$first")" = 404
+for attempt in {1..30}; do
+  if [[ "$(feed lynx)" == '[]' ]]; then break; fi
+  sleep 0.2
+done
+test "$(feed lynx)" = '[]'
 wait_for_build panther "$second"
 
 # Keep the MongoDB data volume and restart the reader with the hashing worker stopped.

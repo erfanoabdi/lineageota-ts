@@ -127,7 +127,11 @@ test('skips unprepared archives and invalidates old hashes after a ZIP is replac
   const archive = join(full, filename)
   const payload = await readFile(new URL('./fixtures/ota.zip', import.meta.url))
   await writeFile(archive, payload)
-  const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_HASH_INTERVAL: '0' })
+  const config = await loadConfig({
+    LINEAGEOTA_BUILDS_DIR: root,
+    LINEAGEOTA_HASH_INTERVAL: '0',
+    LINEAGEOTA_CATALOG_REFRESH_INTERVAL: '0',
+  })
   const app = createApp(config)
   t.after(() => app.close())
   const feed = async () => (await app.inject('/api/v2/devices/lynx/builds')).json()

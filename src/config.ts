@@ -49,6 +49,10 @@ export async function loadConfig(env = process.env) {
   if (!Number.isSafeInteger(hashInterval) || hashInterval < 0 || hashInterval > 86400) {
     throw new Error('LINEAGEOTA_HASH_INTERVAL must be a whole number from 0 to 86400 seconds')
   }
+  const catalogInterval = Number(env.LINEAGEOTA_CATALOG_REFRESH_INTERVAL ?? 1)
+  if (!Number.isSafeInteger(catalogInterval) || catalogInterval < 0 || catalogInterval > 86400) {
+    throw new Error('LINEAGEOTA_CATALOG_REFRESH_INTERVAL must be a whole number from 0 to 86400 seconds')
+  }
   return {
     port,
     host: env.HOST ?? '0.0.0.0',
@@ -58,6 +62,7 @@ export async function loadConfig(env = process.env) {
     mongoDatabase: env.MONGODB_DATABASE ?? 'lineageota',
     mongoNamespace: env.LINEAGEOTA_HASH_NAMESPACE ?? buildsDir,
     hashInterval: hashInterval * 1000,
+    catalogInterval: catalogInterval * 1000,
     localEnabled: settings.DisableLocalBuilds !== true,
     localTtl: settings.EnableLocalCache === true ? seconds('LocalCacheTimeout') : 0,
     githubTtl: settings.EnableGithubCache === false ? 0 : seconds('GithubCacheTimeout'),

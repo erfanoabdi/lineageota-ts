@@ -19,7 +19,7 @@ Upload a full ZIP from your workstation directly to the final filename:
 scp lineage-24.0-20261204-nightly-device-signed.zip user@server:/path/to/deployment/builds/full/
 ```
 
-An incomplete upload stays out of both the updater feed and the ZIP download route. The worker checks for complete archives every two seconds after each scan, prepares both checksums in one pass, and saves them to MongoDB. A new build appears as soon as its checksums are ready. Previously prepared builds remain available while the worker hashes the new one. Delete a ZIP from the builds directory and the next feed request omits it. No Compose restart or manual pre-hash command is needed for uploads or removals.
+An incomplete upload stays out of both the updater feed and the ZIP download route. The worker checks for complete archives every two seconds after each scan, prepares both checksums in one pass, and saves them to MongoDB. The server refreshes its in-memory catalog every second between scans. It adds prepared builds and drops deleted builds on the next refresh while continuing to serve the current catalog. Download requests for deleted ZIPs return 404 immediately. No Compose restart or manual pre-hash command is needed for uploads or removals.
 
 Use a new filename for each release to keep the previous release available throughout the upload. If you must replace a file at the same URL, upload to a staging name such as `.zip.part` and rename it into place after the transfer completes. Keep the MongoDB volume across deployments so unchanged files can reuse their checksums.
 
@@ -89,6 +89,7 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `MONGODB_DATABASE` | `lineageota` |
 | `LINEAGEOTA_HASH_NAMESPACE` | The resolved builds directory path |
 | `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between standalone passes. Use `0` to disable |
+| `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
 Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.
 

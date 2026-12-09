@@ -36,3 +36,35 @@ export function catalog(sources: BuildSource[], onError: (error: unknown) => voi
     }).sort((a, b) => b.timestamp - a.timestamp || a.filename.localeCompare(b.filename))
   }
 }
+
+export function backgroundSource(load: BuildSource, interval: number, onError: (error: unknown) => void) {
+  let snapshot: Build[] | undefined
+  let refresh: Promise<Build[]> | undefined
+  let timer: NodeJS.Timeout | undefined
+  let closed = false
+
+  const update = () => {
+    if (refresh) return refresh
+    refresh = load().then(builds => {
+      snapshot = builds
+      return builds
+    }).finally(() => { refresh = undefined })
+    return refresh
+  }
+
+  const poll = () => {
+    void update().catch(onError).finally(() => {
+      if (!closed) timer = setTimeout(poll, interval).unref()
+    })
+  }
+
+  return {
+    read: () => snapshot ? Promise.resolve(snapshot) : update(),
+    start: poll,
+    async close() {
+      closed = true
+      clearTimeout(timer)
+      await refresh?.catch(() => undefined)
+    },
+  }
+}

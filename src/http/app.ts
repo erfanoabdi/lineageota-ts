@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify'
 import { basename, dirname, extname } from 'node:path'
 import { legacyBuild, modernBuild, publicUrl } from '../build.ts'
 import type { Build } from '../build.ts'
-import { cacheSource, catalog } from '../catalog.ts'
+import { backgroundSource, cacheSource, catalog } from '../catalog.ts'
 import { schedulePrehash } from '../checksums/prehash.ts'
 import { checksumStore } from '../checksums/store.ts'
 import type { Config } from '../config.ts'
@@ -31,6 +31,7 @@ export function createApp(config: Config, logger = false) {
   const mount = config.baseUrl ? new URL(config.baseUrl).pathname.replace(/\/$/, '') : ''
   const app = Fastify({
     logger,
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
     bodyLimit: 16 * 1024,
     routerOptions: { ignoreTrailingSlash: true },
     rewriteUrl(request) {
@@ -44,8 +45,15 @@ export function createApp(config: Config, logger = false) {
   const sources = config.repositories.map(repository =>
     cacheSource(() => githubBuilds(repository, config), config.githubTtl))
   const store = checksumStore(config)
+  const loadLocal = () => localBuilds(config.buildsDir, store, warn)
+  const local = config.localEnabled && !config.localTtl && config.catalogInterval
+    ? backgroundSource(loadLocal, config.catalogInterval, warn)
+    : undefined
   if (config.localEnabled) {
-    sources.unshift(cacheSource(() => localBuilds(config.buildsDir, store, warn), config.localTtl))
+    sources.unshift(local?.read ?? cacheSource(loadLocal, config.localTtl))
+  }
+  if (local) {
+    app.addHook('onReady', async () => { local.start() })
   }
   let stopPrehash: (() => Promise<void>) | undefined
   if (config.localEnabled && config.hashInterval) {
@@ -56,7 +64,7 @@ export function createApp(config: Config, logger = false) {
     })
   }
   app.addHook('onClose', async () => {
-    await stopPrehash?.()
+    await Promise.all([stopPrehash?.(), local?.close()])
     await store.close()
   })
   const builds = catalog(sources, warn)

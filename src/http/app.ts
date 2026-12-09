@@ -11,6 +11,7 @@ import type { Config } from '../config.ts'
 import { githubBuilds } from '../sources/github.ts'
 import { localBuilds, localDelta, readyDownload, resolveBuildFile } from '../sources/local.ts'
 import { buildPage } from './page.ts'
+import { feedJson } from './feed.ts'
 
 interface LegacyParams {
   device?: string
@@ -70,6 +71,14 @@ export function createApp(config: Config, logger = false) {
   const builds = catalog(sources, warn)
   const readyForLegacy = (build: Build) => build.source !== 'local' || Boolean(build.md5)
   const readyForModern = (build: Build) => build.source !== 'local' || Boolean(build.sha256)
+  const legacyFeed = feedJson((items, origin) => ({
+    id: null, result: items.filter(readyForLegacy).map(build => legacyBuild(build, origin)), error: null,
+  }))
+  const deviceLegacyFeed = feedJson((items, origin) => ({
+    id: null, response: items.filter(readyForLegacy).map(build => legacyBuild(build, origin)), error: null,
+  }))
+  const modernFeed = feedJson((items, origin) =>
+    items.filter(readyForModern).map(build => modernBuild(build, origin)))
   app.register(staticFiles, { root: config.buildsDir, serve: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/', async (request, reply) => {
@@ -80,16 +89,16 @@ export function createApp(config: Config, logger = false) {
   app.route({
     method: ['GET', 'POST'],
     url: '/api',
-    handler: async request => {
+    handler: async (request, reply) => {
       const { device, channels } = legacyParams(request.body)
-      return { id: null, result: (await builds(device, channels)).filter(readyForLegacy).map(build => legacyBuild(build, base(request))), error: null }
+      return reply.type('application/json; charset=utf-8').send(legacyFeed(await builds(device, channels), base(request)))
     },
   })
   for (const route of ['/api/v1/:device', '/api/v1/:device/:channel/:incremental?']) {
-    app.get<{ Params: { device: string; channel?: string } }>(route, async request => {
+    app.get<{ Params: { device: string; channel?: string } }>(route, async (request, reply) => {
       const { device, channel } = request.params
-      return { id: null, response: (await builds(device, channel ? [channel] : undefined))
-        .filter(readyForLegacy).map(build => legacyBuild(build, base(request))), error: null }
+      const items = await builds(device, channel ? [channel] : undefined)
+      return reply.type('application/json; charset=utf-8').send(deviceLegacyFeed(items, base(request)))
     })
   }
   app.post<{ Body: { source_incremental?: string; target_incremental?: string } }>('/api/v1/build/get_delta', async request => {
@@ -107,9 +116,10 @@ export function createApp(config: Config, logger = false) {
     }
     return unavailable
   })
-  app.get('/api/v2', async request => (await builds()).filter(readyForModern).map(build => modernBuild(build, base(request))))
-  app.get<{ Params: { device: string } }>('/api/v2/devices/:device/builds', async request =>
-    (await builds(request.params.device)).filter(readyForModern).map(build => modernBuild(build, base(request))))
+  app.get('/api/v2', async (request, reply) =>
+    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(), base(request))))
+  app.get<{ Params: { device: string } }>('/api/v2/devices/:device/builds', async (request, reply) =>
+    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(request.params.device), base(request))))
 
   app.get<{ Params: { '*': string } }>('/builds/*', async (request, reply) => {
     const segments = request.params['*'].split('/')

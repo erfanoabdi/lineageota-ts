@@ -74,6 +74,26 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   assert.equal(update.json().download_url, 'https://ota.example/rom/builds/delta/first-second.zip')
 })
 
+test('keeps cached feeds scoped to the requested origin', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lineageota-origin-'))
+  await mkdir(join(root, 'full'))
+  const name = 'lineage-24.0-20261204-nightly-lynx-signed.zip'
+  await copyFile(new URL('./fixtures/ota.zip', import.meta.url), join(root, 'full', name))
+  const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_HASH_INTERVAL: '0' })
+  const store = checksumStore(config)
+  await prehash(root, store, (_path, error) => assert.ifError(error))
+  const app = createApp(config)
+  t.after(async () => {
+    await app.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  for (const host of ['ota.example', 'ota-2.example', 'ota.example']) {
+    const response = await app.inject({ url: '/api/v2/devices/lynx/builds', headers: { host } })
+    assert.equal(response.statusCode, 200)
+    assert.equal(response.json()[0].files[0].url, `http://${host}/builds/full/${name}`)
+  }
+})
+
 test('selects the largest GitHub package and reads its matching companion assets', async () => {
   const name = 'lineage-23.2-20260619-NIGHTLY-test_device.zip'
   const prefix = 'https://github.com/example/device/releases/download/v1/'

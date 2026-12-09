@@ -23,28 +23,44 @@ export async function resolveBuildFile(root: string, segments: string[]) {
 const urlPath = (root: string, file: string) =>
   '/builds/' + relative(root, file).split(sep).map(encodeURIComponent).join('/')
 
+const catalogBatchSize = 8
+
+async function localBuild(root: string, path: string, store: ChecksumStore) {
+  const file = await lstat(path, { bigint: true })
+  if (!file.isFile()) return
+  const revision = fingerprint(file)
+  const { md5 = '', sha256 = '' } = await availableHashes(path, store, revision)
+  if (!md5 && !sha256) return
+  const filename = basename(path)
+  const embedded = await archiveProperties(path)
+  const [prop, metadata, changes] = await Promise.all([
+    embedded.get('system/build.prop') || optionalText(path + '.prop'),
+    embedded.get('META-INF/com/android/metadata') || optionalText(path + '.metadata'),
+    localChangelog(root, path),
+  ])
+  const build = buildFromMetadata({
+    source: 'local', filename, size: Number(file.size), url: urlPath(root, path), changes,
+    md5, sha256,
+  }, prop, metadata, Number(file.mtimeMs / 1000n))
+  if (build && fingerprint(await lstat(path, { bigint: true })) === revision) return build
+}
+
 export async function localBuilds(root: string, store: ChecksumStore, warn: (error: unknown) => void) {
   const builds: Build[] = []
-  for await (const path of zipFiles(join(root, 'full'))) {
-    try {
-      const file = await lstat(path, { bigint: true })
-      if (!file.isFile()) continue
-      const { md5 = '', sha256 = '' } = await availableHashes(path, store, fingerprint(file))
-      if (!md5 && !sha256) continue
-      const filename = basename(path)
-      const embedded = await archiveProperties(path)
-      const prop = embedded.get('system/build.prop') || await optionalText(path + '.prop')
-      const metadata = embedded.get('META-INF/com/android/metadata') || await optionalText(path + '.metadata')
-      const changes = await localChangelog(root, path)
-      const build = buildFromMetadata({
-        source: 'local', filename, size: Number(file.size), url: urlPath(root, path), changes,
-        md5, sha256,
-      }, prop, metadata, Number(file.mtimeMs / 1000n))
-      if (build && fingerprint(await lstat(path, { bigint: true })) === fingerprint(file)) builds.push(build)
-    } catch (error) {
-      if (!isMissing(error)) warn(error)
+  const pending: Promise<Build | undefined>[] = []
+  const collect = async () => {
+    for (const build of await Promise.all(pending.splice(0))) {
+      if (build) builds.push(build)
     }
   }
+  for await (const path of zipFiles(join(root, 'full'))) {
+    pending.push(localBuild(root, path, store).catch(error => {
+      if (!isMissing(error)) warn(error)
+      return undefined
+    }))
+    if (pending.length === catalogBatchSize) await collect()
+  }
+  await collect()
   return builds
 }
 

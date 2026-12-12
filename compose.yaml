@@ -19,12 +19,13 @@ services:
     environment:
       <<: *ota-env
       LINEAGEOTA_HASH_INTERVAL: "0"
-      LINEAGEOTA_CONFIG: /app/config/lineageota.json
-      LINEAGEOTA_GITHUB_CONFIG: /app/config/github.json
+      LINEAGEOTA_CONFIG_ROOT: /app/deployment
+      LINEAGEOTA_CONFIG: "${LINEAGEOTA_CONFIG:-./lineageota.json}"
+      LINEAGEOTA_GITHUB_CONFIG: "${LINEAGEOTA_GITHUB_CONFIG:-./github.json}"
     volumes:
       - *builds-mount
       - catalog:/app/state
-      - ./config:/app/config:ro
+      - ./:/app/deployment:ro
     ports:
       - "${OTA_BIND_ADDRESS:-127.0.0.1}:${OTA_PORT:-3000}:3000"
     networks: [default, database]

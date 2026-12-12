@@ -7,7 +7,7 @@ A TypeScript server for distributing LineageOS and CyanogenMod over-the-air upda
 On your server, copy [compose.yaml](compose.yaml) into your deployment directory. If the container package is private, first authenticate Docker to `ghcr.io` with access to the package. Start the stack once. The server derives download URLs from the incoming request and reverse proxy headers. A `.env` file is optional.
 
 ```sh
-mkdir -p builds/full builds/delta config
+mkdir -p builds/full builds/delta
 docker compose up -d
 ```
 
@@ -57,7 +57,7 @@ You can also supply `.zip.md5sum` and `.zip.sha256sum` files from your build pip
 
 Name local deltas `<source_incremental>-<target_incremental>.zip` and put them in `builds/delta`. The source and target full builds must both be available for the same device.
 
-For GitHub hosting, copy [github.example.json](github.example.json) to `config/github.json` with Compose or to `github.json` with a native install and list public repositories as `{"name":"owner/repo"}` entries. The server picks the largest ZIP in each release. It accepts matching `.zip.prop` and `.zip.metadata` assets or generic `build.prop` and `metadata` assets, along with checksum lists and changelogs. A GitHub-provided SHA-256 digest can also supply the v2 checksum. Add the metadata and SHA-256 assets your updater needs if they are missing. An optional `GITHUB_TOKEN` raises the GitHub API rate limit. OTA downloads and companion assets must be publicly accessible.
+For GitHub hosting, copy [github.example.json](github.example.json) to `github.json` and list public repositories as `{"name":"owner/repo"}` entries. The server picks the largest ZIP in each release. It accepts matching `.zip.prop` and `.zip.metadata` assets or generic `build.prop` and `metadata` assets, along with checksum lists and changelogs. A GitHub-provided SHA-256 digest can also supply the v2 checksum. Add the metadata and SHA-256 assets your updater needs if they are missing. An optional `GITHUB_TOKEN` raises the GitHub API rate limit. OTA downloads and companion assets must be publicly accessible.
 
 ## Configure the updater
 
@@ -104,7 +104,7 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `LINEAGEOTA_CATALOG_CACHE_FILE` | `/app/state/local-catalog.json` in Docker. Unset for native runs |
 | `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
-Local ZIP hosting works with the built-in defaults. For optional overrides, put `config/lineageota.json` next to your Compose file under the `config` directory. A native install reads `lineageota.json` from its working directory. To rename the web index, use:
+Local ZIP hosting works with the built-in defaults. For optional overrides, put `lineageota.json` next to `compose.yaml`. With a native install, put the file in the working directory. To rename the web index, use:
 
 ```json
 {
@@ -112,7 +112,7 @@ Local ZIP hosting works with the built-in defaults. For optional overrides, put 
 }
 ```
 
-With Compose, run `docker compose restart ota` after creating or editing a configuration file.
+With Compose, relative configuration paths start beside `compose.yaml`. Absolute paths refer to files inside the container. Run `docker compose restart ota` after editing a file or `docker compose up -d ota` after changing its path in the environment.
 
 Other optional settings include `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL` for the index, plus `MaxGithubReleasesPerRepo` and `OldestGithubRelease` for GitHub-hosted builds. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Existing upstream settings can still use a one-element array. Compose persists checksums and the prepared local catalog across restarts.
 

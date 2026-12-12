@@ -8,7 +8,6 @@ export OTA_BIND_ADDRESS=127.0.0.1
 export OTA_PORT=${OTA_PORT:-3300}
 deployment=$(mktemp -d)
 chmod 755 "$deployment"
-mkdir "$deployment/config"
 compose=(docker compose --file "$PWD/compose.yaml" --project-directory "$deployment" --project-name "lineageota-test-$$")
 cleanup() {
   local status=$?
@@ -68,7 +67,12 @@ wait_for_build panther "$second"
 # Keep the MongoDB data volume and restart the reader with the hashing worker stopped.
 "${compose[@]}" exec -T ota test -s /app/state/local-catalog.json
 "${compose[@]}" stop prehash
-printf '%s\n' '{"BrandName":"Compose OTA test"}' > "$deployment/config/lineageota.json"
+printf '%s\n' '{"BrandName":"Compose OTA test"}' > "$deployment/lineageota.json"
 "${compose[@]}" restart ota
 wait_for_build panther "$second"
 curl --fail --silent --show-error "$base/" | grep -Fq '<h1>Compose OTA test</h1>'
+
+printf '%s\n' '{"BrandName":"Custom path OTA test"}' > "$deployment/branding.json"
+LINEAGEOTA_CONFIG=./branding.json "${compose[@]}" up -d ota
+wait_for_build panther "$second"
+curl --fail --silent --show-error "$base/" | grep -F '<h1>Custom path OTA test</h1>' >/dev/null

@@ -23,7 +23,8 @@ function oldestRelease(value: string) {
 }
 
 export async function loadConfig(env = process.env) {
-  const raw = await readJson(env.LINEAGEOTA_CONFIG ?? 'lineageota.json', {})
+  const configRoot = env.LINEAGEOTA_CONFIG_ROOT ?? '.'
+  const raw = await readJson(resolve(configRoot, env.LINEAGEOTA_CONFIG ?? 'lineageota.json'), {})
   const settings = (Array.isArray(raw) ? raw[0] ?? {} : raw) as Settings
   if (!settings || typeof settings !== 'object') throw new Error('Invalid lineageota.json settings')
   const seconds = (key: string) => (Number(settings[key]) > 0 ? Number(settings[key]) : 86400) * 1000
@@ -31,7 +32,7 @@ export async function loadConfig(env = process.env) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT')
 
   const configuredRepos = settings.DisableGithubBuilds === true
-    ? [] : await readJson(env.LINEAGEOTA_GITHUB_CONFIG ?? 'github.json', [])
+    ? [] : await readJson(resolve(configRoot, env.LINEAGEOTA_GITHUB_CONFIG ?? 'github.json'), [])
   if (!Array.isArray(configuredRepos)) throw new Error('github.json must be an array')
   const repositories = configuredRepos.map((entry: unknown) => {
     const name = typeof entry === 'object' && entry !== null && 'name' in entry ? entry.name : undefined

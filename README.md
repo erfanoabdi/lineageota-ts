@@ -104,7 +104,16 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `LINEAGEOTA_CATALOG_CACHE_FILE` | `/app/state/local-catalog.json` in Docker. Unset for native runs |
 | `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
-Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.
+Local ZIP hosting works with the built-in defaults. Create `lineageota.json` only to override a setting and include only the keys you want to change. To rename the web index, use:
+
+```json
+{
+  "BrandName": "My OTA builds"
+}
+```
+
+Other optional settings include `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL` for the index, plus `MaxGithubReleasesPerRepo` and `OldestGithubRelease` for GitHub-hosted builds. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Existing upstream settings can still use a one-element array. Compose persists checksums and the prepared local catalog across restarts.
+
 
 ## Docker
 

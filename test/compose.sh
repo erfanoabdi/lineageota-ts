@@ -6,12 +6,15 @@ OTA_BUILDS_DIR=$(mktemp -d)
 export OTA_SCAN_SECONDS=1
 export OTA_BIND_ADDRESS=127.0.0.1
 export OTA_PORT=${OTA_PORT:-3300}
-compose=(docker compose --project-name "lineageota-test-$$")
+deployment=$(mktemp -d)
+chmod 755 "$deployment"
+mkdir "$deployment/config"
+compose=(docker compose --file "$PWD/compose.yaml" --project-directory "$deployment" --project-name "lineageota-test-$$")
 cleanup() {
   local status=$?
   if (( status != 0 )); then "${compose[@]}" logs --tail 20; fi
   "${compose[@]}" down --volumes
-  rm -rf "$OTA_BUILDS_DIR"
+  rm -rf "$OTA_BUILDS_DIR" "$deployment"
 }
 trap cleanup EXIT
 chmod 755 "$OTA_BUILDS_DIR"
@@ -38,6 +41,7 @@ wait_for_build() {
 }
 
 wait_for_build lynx "$first"
+curl --fail --silent --show-error "$base/" | grep -Fq '<h1>LineageOTA</h1>'
 curl --fail --silent --show-error \
   -H 'X-Forwarded-Host: ota.example' -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Prefix: /rom' \
   "$base/api/v2/devices/lynx/builds" |
@@ -64,5 +68,7 @@ wait_for_build panther "$second"
 # Keep the MongoDB data volume and restart the reader with the hashing worker stopped.
 "${compose[@]}" exec -T ota test -s /app/state/local-catalog.json
 "${compose[@]}" stop prehash
+printf '%s\n' '{"BrandName":"Compose OTA test"}' > "$deployment/config/lineageota.json"
 "${compose[@]}" restart ota
 wait_for_build panther "$second"
+curl --fail --silent --show-error "$base/" | grep -Fq '<h1>Compose OTA test</h1>'

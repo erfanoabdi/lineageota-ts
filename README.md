@@ -7,7 +7,7 @@ A TypeScript server for distributing LineageOS and CyanogenMod over-the-air upda
 On your server, copy [compose.yaml](compose.yaml) into your deployment directory. If the container package is private, first authenticate Docker to `ghcr.io` with access to the package. Start the stack once. The server derives download URLs from the incoming request and reverse proxy headers. A `.env` file is optional.
 
 ```sh
-mkdir -p builds/full builds/delta
+mkdir -p builds/full builds/delta config
 docker compose up -d
 ```
 
@@ -57,7 +57,7 @@ You can also supply `.zip.md5sum` and `.zip.sha256sum` files from your build pip
 
 Name local deltas `<source_incremental>-<target_incremental>.zip` and put them in `builds/delta`. The source and target full builds must both be available for the same device.
 
-For GitHub hosting, copy [github.example.json](github.example.json) to `github.json` and list public repositories as `{"name":"owner/repo"}` entries. The server picks the largest ZIP in each release. It accepts matching `.zip.prop` and `.zip.metadata` assets or generic `build.prop` and `metadata` assets, along with checksum lists and changelogs. A GitHub-provided SHA-256 digest can also supply the v2 checksum. Add the metadata and SHA-256 assets your updater needs if they are missing. An optional `GITHUB_TOKEN` raises the GitHub API rate limit. OTA downloads and companion assets must be publicly accessible.
+For GitHub hosting, copy [github.example.json](github.example.json) to `config/github.json` with Compose or to `github.json` with a native install and list public repositories as `{"name":"owner/repo"}` entries. The server picks the largest ZIP in each release. It accepts matching `.zip.prop` and `.zip.metadata` assets or generic `build.prop` and `metadata` assets, along with checksum lists and changelogs. A GitHub-provided SHA-256 digest can also supply the v2 checksum. Add the metadata and SHA-256 assets your updater needs if they are missing. An optional `GITHUB_TOKEN` raises the GitHub API rate limit. OTA downloads and companion assets must be publicly accessible.
 
 ## Configure the updater
 
@@ -104,13 +104,15 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `LINEAGEOTA_CATALOG_CACHE_FILE` | `/app/state/local-catalog.json` in Docker. Unset for native runs |
 | `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
-Local ZIP hosting works with the built-in defaults. Create `lineageota.json` only to override a setting and include only the keys you want to change. To rename the web index, use:
+Local ZIP hosting works with the built-in defaults. For optional overrides, put `config/lineageota.json` next to your Compose file under the `config` directory. A native install reads `lineageota.json` from its working directory. To rename the web index, use:
 
 ```json
 {
   "BrandName": "My OTA builds"
 }
 ```
+
+With Compose, run `docker compose restart ota` after creating or editing a configuration file.
 
 Other optional settings include `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL` for the index, plus `MaxGithubReleasesPerRepo` and `OldestGithubRelease` for GitHub-hosted builds. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Existing upstream settings can still use a one-element array. Compose persists checksums and the prepared local catalog across restarts.
 
@@ -126,7 +128,7 @@ docker run -d --name lineageota --restart unless-stopped \
   ghcr.io/<owner>/<repository>:latest
 ```
 
-Replace the registry placeholders with your repository path. To use configuration files in Docker, mount them read-only at `/app/lineageota.json` and `/app/github.json`. Ensure the container's non-root user can read the mounted files. To enable MongoDB in Docker, pass `MONGODB_URI` using an environment file and attach the container to the MongoDB network. To prepare checksums as a separate job, use the same Docker environment and mounts and override the image command with `node dist/prehash.js`. To build from a checkout, run `docker build -t lineageota-ts .` and use `lineageota-ts` as the image name.
+Replace the registry placeholders with your repository path. With standalone `docker run`, mount optional configuration files read-only at `/app/lineageota.json` and `/app/github.json`. Ensure the container's non-root user can read the mounted files. To enable MongoDB in Docker, pass `MONGODB_URI` using an environment file and attach the container to the MongoDB network. To prepare checksums as a separate job, use the same Docker environment and mounts and override the image command with `node dist/prehash.js`. To build from a checkout, run `docker build -t lineageota-ts .` and use `lineageota-ts` as the image name.
 
 ## Code layout
 

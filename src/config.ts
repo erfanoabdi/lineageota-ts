@@ -27,10 +27,6 @@ export async function loadConfig(env = process.env) {
   const settings = (Array.isArray(raw) ? raw[0] ?? {} : raw) as Settings
   if (!settings || typeof settings !== 'object') throw new Error('Invalid lineageota.json settings')
   const seconds = (key: string) => (Number(settings[key]) > 0 ? Number(settings[key]) : 86400) * 1000
-  const baseUrl = env.LINEAGEOTA_BASE_PATH?.replace(/\/+$/, '') ?? ''
-  if (baseUrl && (!httpUrl(baseUrl) || /[?#]/.test(baseUrl))) {
-    throw new Error('LINEAGEOTA_BASE_PATH must be an absolute HTTP(S) URL without a query or fragment')
-  }
   const port = Number(env.PORT ?? 3000)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT')
 
@@ -56,7 +52,6 @@ export async function loadConfig(env = process.env) {
   return {
     port,
     host: env.HOST ?? '0.0.0.0',
-    baseUrl,
     buildsDir,
     mongoUri: env.MONGODB_URI,
     mongoDatabase: env.MONGODB_DATABASE ?? 'lineageota',

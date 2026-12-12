@@ -12,16 +12,13 @@ x-ota: &ota
 
 x-ota-env: &ota-env
   MONGODB_URI: mongodb://mongo:27017
-  MONGODB_DATABASE: lineageota
 
 services:
   ota:
     <<: *ota
     environment:
       <<: *ota-env
-      LINEAGEOTA_BASE_PATH: ${LINEAGEOTA_BASE_PATH:-}
       LINEAGEOTA_HASH_INTERVAL: "0"
-      LINEAGEOTA_CATALOG_CACHE_FILE: /app/state/local-catalog.json
     volumes:
       - *builds-mount
       - catalog:/app/state

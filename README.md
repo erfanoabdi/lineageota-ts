@@ -4,7 +4,7 @@ A TypeScript server for distributing LineageOS and CyanogenMod over-the-air upda
 
 ## Run unattended with Docker Compose
 
-On your server, copy [compose.yaml](compose.yaml) into your deployment directory. If the container package is private, first authenticate Docker to `ghcr.io` with access to the package. For production, set `LINEAGEOTA_BASE_PATH=https://ota.example.org` in a `.env` file next to `compose.yaml` and point your HTTPS reverse proxy at `127.0.0.1:3000`. Then start the stack once.
+On your server, copy [compose.yaml](compose.yaml) into your deployment directory. If the container package is private, first authenticate Docker to `ghcr.io` with access to the package. Start the stack once. The server derives download URLs from the incoming request and reverse proxy headers. A `.env` file is optional.
 
 ```sh
 mkdir -p builds/full builds/delta
@@ -61,7 +61,20 @@ For GitHub hosting, copy [github.example.json](github.example.json) to `github.j
 
 ## Configure the updater
 
-Expose your server over HTTPS and set `LINEAGEOTA_BASE_PATH` to its public URL. A path prefix is supported, for example `https://ota.example.org/rom`.
+Expose the server over HTTPS through a reverse proxy. Keep the backend private and have the proxy set the public host and scheme. For Nginx, put this in your HTTPS server block.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Forwarded-Prefix "";
+}
+```
+
+For a deployment under `/rom`, have the proxy set `X-Forwarded-Prefix: /rom`. The app accepts paths with or without the prefix and includes it in generated URLs. The proxy should overwrite or clear the forwarding headers supplied by clients.
 
 | Route | Response |
 | --- | --- |
@@ -80,7 +93,6 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | --- | --- |
 | `HOST` | `0.0.0.0` |
 | `PORT` | `3000` |
-| `LINEAGEOTA_BASE_PATH` | The request origin |
 | `LINEAGEOTA_BUILDS_DIR` | `./builds` |
 | `LINEAGEOTA_CONFIG` | `./lineageota.json` |
 | `LINEAGEOTA_GITHUB_CONFIG` | `./github.json` |
@@ -89,7 +101,7 @@ For LineageOS 15 through 23.1, set `lineage.updater.uri=https://ota.example.org/
 | `MONGODB_DATABASE` | `lineageota` |
 | `LINEAGEOTA_HASH_NAMESPACE` | The resolved builds directory path |
 | `LINEAGEOTA_HASH_INTERVAL` | `30` seconds between standalone passes. Use `0` to disable |
-| `LINEAGEOTA_CATALOG_CACHE_FILE` | Unset outside Compose. Set a writable file path to reuse the local catalog after restart |
+| `LINEAGEOTA_CATALOG_CACHE_FILE` | `/app/state/local-catalog.json` in Docker. Unset for native runs |
 | `LINEAGEOTA_CATALOG_REFRESH_INTERVAL` | `1` second between local catalog refreshes. Use `0` to scan on request when legacy local caching is disabled |
 
 Copy [lineageota.example.json](lineageota.example.json) to enable source toggles, cache settings, GitHub release limits, or branding. Existing settings can use either a single JSON object or the upstream one-element array. `OldestGithubRelease` accepts an ISO date or a value like `60 days ago`. Caches live in memory and clear on restart. The built-in device index replaces the upstream Twig templates and uses `BrandName`, `DeviceNames`, `DeviceVendors`, `LocalHomeURL`, and `GithubHomeURL`.
@@ -101,7 +113,6 @@ The GitHub Actions workflow checks types, runs integration tests, and smoke-test
 ```sh
 docker run -d --name lineageota --restart unless-stopped \
   -p 3000:3000 \
-  -e LINEAGEOTA_BASE_PATH=https://ota.example.org \
   -v "$PWD/builds:/app/builds:ro" \
   ghcr.io/<owner>/<repository>:latest
 ```

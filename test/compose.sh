@@ -6,7 +6,6 @@ OTA_BUILDS_DIR=$(mktemp -d)
 export OTA_SCAN_SECONDS=1
 export OTA_BIND_ADDRESS=127.0.0.1
 export OTA_PORT=${OTA_PORT:-3300}
-export LINEAGEOTA_BASE_PATH="http://127.0.0.1:$OTA_PORT"
 compose=(docker compose --project-name "lineageota-test-$$")
 cleanup() {
   local status=$?
@@ -23,7 +22,7 @@ second=lineage-24.0-20261204-nightly-panther-signed.zip
 cp "$archive" "$OTA_BUILDS_DIR/full/$first"
 "${compose[@]}" up -d
 
-base="$LINEAGEOTA_BASE_PATH"
+base="http://127.0.0.1:$OTA_PORT"
 feed() {
   curl --fail --silent --show-error --max-time 2 "$base/api/v2/devices/$1/builds"
 }
@@ -39,6 +38,10 @@ wait_for_build() {
 }
 
 wait_for_build lynx "$first"
+curl --fail --silent --show-error \
+  -H 'X-Forwarded-Host: ota.example' -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Prefix: /rom' \
+  "$base/api/v2/devices/lynx/builds" |
+  jq -e --arg url "https://ota.example/rom/builds/full/$first" '.[0].files[0].url == $url' >/dev/null
 # Mimic SCP opening the final filename and pausing before it writes the ZIP directory.
 head -c 100 "$archive" > "$OTA_BUILDS_DIR/full/$second"
 for attempt in {1..4}; do

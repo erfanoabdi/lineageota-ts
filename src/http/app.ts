@@ -1,6 +1,5 @@
 import staticFiles from '@fastify/static'
 import Fastify from 'fastify'
-import type { FastifyRequest } from 'fastify'
 import { basename, dirname, extname } from 'node:path'
 import { legacyBuild, modernBuild, publicUrl } from '../build.ts'
 import type { Build } from '../build.ts'
@@ -12,6 +11,7 @@ import { githubBuilds } from '../sources/github.ts'
 import { localBuildSource, localDelta, readyDownload, resolveBuildFile } from '../sources/local.ts'
 import { buildPage } from './page.ts'
 import { feedJson } from './feed.ts'
+import { forwardedPrefix, publicBase } from './public-url.ts'
 
 interface LegacyParams {
   device?: string
@@ -29,7 +29,6 @@ function legacyParams(body: unknown): LegacyParams {
 }
 
 export function createApp(config: Config, logger = false) {
-  const mount = config.baseUrl ? new URL(config.baseUrl).pathname.replace(/\/$/, '') : ''
   const app = Fastify({
     logger,
     logController: new Fastify.LogController({ disableRequestLogging: true }),
@@ -37,11 +36,11 @@ export function createApp(config: Config, logger = false) {
     routerOptions: { ignoreTrailingSlash: true },
     rewriteUrl(request) {
       const url = request.url ?? '/'
+      const mount = forwardedPrefix(request.headers)
       if (mount && (url === mount || url.startsWith(mount + '?'))) return '/' + url.slice(mount.length)
       return mount && url.startsWith(mount + '/') ? url.slice(mount.length) : url
     },
   })
-  const base = (request: FastifyRequest) => config.baseUrl || `${request.protocol}://${request.host}`
   const warn = (err: unknown) => app.log.warn({ err }, 'Could not load OTA builds')
   const sources = config.repositories.map(repository =>
     cacheSource(() => githubBuilds(repository, config), config.githubTtl))
@@ -79,11 +78,14 @@ export function createApp(config: Config, logger = false) {
   }))
   const modernFeed = feedJson((items, origin) =>
     items.filter(readyForModern).map(build => modernBuild(build, origin)))
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('Vary', 'Forwarded, X-Forwarded-Host, X-Forwarded-Proto, X-Forwarded-Prefix')
+  })
   app.register(staticFiles, { root: config.buildsDir, serve: false })
   app.get('/healthz', async () => ({ status: 'ok' }))
   app.get('/', async (request, reply) => {
     return reply.type('text/html').header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'")
-      .send(buildPage(await builds(), config, base(request)))
+      .send(buildPage(await builds(), config, publicBase(request)))
   })
 
   app.route({
@@ -91,14 +93,14 @@ export function createApp(config: Config, logger = false) {
     url: '/api',
     handler: async (request, reply) => {
       const { device, channels } = legacyParams(request.body)
-      return reply.type('application/json; charset=utf-8').send(legacyFeed(await builds(device, channels), base(request)))
+      return reply.type('application/json; charset=utf-8').send(legacyFeed(await builds(device, channels), publicBase(request)))
     },
   })
   for (const route of ['/api/v1/:device', '/api/v1/:device/:channel/:incremental?']) {
     app.get<{ Params: { device: string; channel?: string } }>(route, async (request, reply) => {
       const { device, channel } = request.params
       const items = await builds(device, channel ? [channel] : undefined)
-      return reply.type('application/json; charset=utf-8').send(deviceLegacyFeed(items, base(request)))
+      return reply.type('application/json; charset=utf-8').send(deviceLegacyFeed(items, publicBase(request)))
     })
   }
   app.post<{ Body: { source_incremental?: string; target_incremental?: string } }>('/api/v1/build/get_delta', async request => {
@@ -112,14 +114,14 @@ export function createApp(config: Config, logger = false) {
     for (const build of local.filter(build => build.incremental === source)) {
       if (!local.some(entry => entry.device === build.device && entry.incremental === target)) continue
       const delta = await localDelta(config.buildsDir, build, target, store)
-      if (delta) return { ...delta, download_url: publicUrl(delta.download_url, base(request)) }
+      if (delta) return { ...delta, download_url: publicUrl(delta.download_url, publicBase(request)) }
     }
     return unavailable
   })
   app.get('/api/v2', async (request, reply) =>
-    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(), base(request))))
+    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(), publicBase(request))))
   app.get<{ Params: { device: string } }>('/api/v2/devices/:device/builds', async (request, reply) =>
-    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(request.params.device), base(request))))
+    reply.type('application/json; charset=utf-8').send(modernFeed(await builds(request.params.device), publicBase(request))))
 
   app.get<{ Params: { '*': string } }>('/builds/*', async (request, reply) => {
     const segments = request.params['*'].split('/')

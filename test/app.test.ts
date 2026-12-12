@@ -30,7 +30,7 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   await copyFile(fixture, join(delta, 'first-second.zip'))
   await symlink(join(full, filename), join(full, 'alias.zip'))
 
-  const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root, LINEAGEOTA_BASE_PATH: 'https://ota.example/rom' })
+  const config = await loadConfig({ LINEAGEOTA_BUILDS_DIR: root })
   const store = checksumStore(config)
   const report = (path: string, error?: unknown) => assert.ifError(error)
   assert.deepEqual(await prehash(root, store, report), { generated: 3, reused: 0, pending: 0, failed: 0 })
@@ -38,17 +38,18 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   const app = createApp({ ...config, hashInterval: 0, localTtl: 60_000 })
   t.after(() => app.close())
 
-  const next = await app.inject('/rom/api/v1/test_device/NIGHTLY/first')
+  const proxy = { 'x-forwarded-host': 'ota.example', 'x-forwarded-proto': 'https', 'x-forwarded-prefix': '/rom' }
+  const next = await app.inject({ url: '/rom/api/v1/test_device/NIGHTLY/first', headers: proxy })
   assert.equal(next.statusCode, 200)
   assert.deepEqual(next.json().response.map((build: { filename: string }) => build.filename), [filename, older])
-  assert.equal((await app.inject('/rom/api/v1/test_device')).json().response.length, 2)
+  assert.equal((await app.inject({ url: '/rom/api/v1/test_device', headers: proxy })).json().response.length, 2)
   assert.deepEqual((await app.inject('/api/v1/test_device/stable')).json().response, [])
   const legacy = await app.inject({
     method: 'POST', url: '/api', payload: { params: { device: 'different_device', channels: ['nightly'] } },
   })
   assert.deepEqual(legacy.json(), { id: null, result: [], error: null })
 
-  const [build] = (await app.inject('/rom/api/v2/devices/test_device/builds')).json()
+  const [build] = (await app.inject({ url: '/api/v2/devices/test_device/builds', headers: proxy })).json()
   const contents = await readFile(fixture)
   const sha256 = createHash('sha256').update(contents).digest('hex')
   assert.deepEqual(build, {
@@ -60,17 +61,17 @@ test('serves legacy and modern feeds, byte ranges, and local deltas', async t =>
   })
   assert.equal((await app.inject('/api/v2')).json().length, 2)
   const url = new URL(build.files[0].url).pathname
-  const range = await app.inject({ url, headers: { range: 'bytes=0-3' } })
+  const range = await app.inject({ url, headers: { ...proxy, range: 'bytes=0-3' } })
   assert.equal(range.statusCode, 206)
   assert.deepEqual(range.rawPayload, contents.subarray(0, 4))
-  assert.equal((await app.inject({ method: 'HEAD', url })).headers['content-length'], String(contents.length))
-  assert.equal((await app.inject(url + '.prop')).statusCode, 404)
-  assert.equal((await app.inject(url.replace(filename, 'alias.zip'))).statusCode, 404)
-  assert.match(String((await app.inject(url.replace(/zip$/, 'html'))).headers['content-security-policy']), /sandbox/)
+  assert.equal((await app.inject({ method: 'HEAD', url, headers: proxy })).headers['content-length'], String(contents.length))
+  assert.equal((await app.inject({ url: url + '.prop', headers: proxy })).statusCode, 404)
+  assert.equal((await app.inject({ url: url.replace(filename, 'alias.zip'), headers: proxy })).statusCode, 404)
+  assert.match(String((await app.inject({ url: url.replace(/zip$/, 'html'), headers: proxy })).headers['content-security-policy']), /sandbox/)
   assert.match((await app.inject('/')).body, /test_device/)
 
   const update = await app.inject({
-    method: 'POST', url: '/api/v1/build/get_delta', payload: { source_incremental: 'first', target_incremental: 'second' },
+    method: 'POST', url: '/api/v1/build/get_delta', headers: proxy, payload: { source_incremental: 'first', target_incremental: 'second' },
   })
   assert.equal(update.json().download_url, 'https://ota.example/rom/builds/delta/first-second.zip')
 })
@@ -93,6 +94,17 @@ test('keeps cached feeds scoped to the requested origin', async t => {
     assert.equal(response.statusCode, 200)
     assert.equal(response.json()[0].files[0].url, `http://${host}/builds/full/${name}`)
   }
+  const proxied = await app.inject({
+    url: '/api/v2/devices/lynx/builds',
+    headers: { host: 'internal:3000', forwarded: 'for=192.0.2.1;proto=https;host="public.example:8443"' },
+  })
+  assert.equal(proxied.json()[0].files[0].url, `https://public.example:8443/builds/full/${name}`)
+  assert.match(String(proxied.headers.vary), /X-Forwarded-Proto/)
+  const invalid = await app.inject({
+    url: '/api/v2/devices/lynx/builds',
+    headers: { host: 'ota.example', 'x-forwarded-host': 'attacker.example@ota.example', 'x-forwarded-prefix': '/../bad' },
+  })
+  assert.equal(invalid.json()[0].files[0].url, `http://ota.example/builds/full/${name}`)
 })
 
 test('selects the largest GitHub package and reads its matching companion assets', async () => {
